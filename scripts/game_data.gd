@@ -4,7 +4,7 @@ extends Node
 const MAX_LEVEL := 300
 ## DEV ONLY: true opens every stage for testing. Set back to false before release
 ## (tests/run_scenes.gd's unlock-chain check fails while this is true).
-const DEV_UNLOCK_ALL := true
+const DEV_UNLOCK_ALL := false
 const SAVE_PATH := "user://save.cfg"
 const SCENE_TITLE := "res://scenes/title.tscn"
 const SCENE_SELECT := "res://scenes/stage_select.tscn"
