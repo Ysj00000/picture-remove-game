@@ -1,7 +1,7 @@
 extends Node
 ## Autoload "GameData": progress that survives scene changes and app restarts.
 
-const MAX_LEVEL := 20
+const MAX_LEVEL := 300
 ## DEV ONLY: true opens every stage for testing. Set back to false before release
 ## (tests/run_scenes.gd's unlock-chain check fails while this is true).
 const DEV_UNLOCK_ALL := true
@@ -17,6 +17,19 @@ var save_enabled := true        # tests switch this off so they never touch real
 
 func _ready() -> void:
 	_load()
+
+
+## Android back button / swipe: game -> stage select -> title -> quit.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		var scene := get_tree().current_scene
+		var path := scene.scene_file_path if scene != null else ""
+		if path == SCENE_GAME:
+			get_tree().change_scene_to_file(SCENE_SELECT)
+		elif path == SCENE_SELECT:
+			get_tree().change_scene_to_file(SCENE_TITLE)
+		else:
+			get_tree().quit()
 
 
 func is_cleared(n: int) -> bool:

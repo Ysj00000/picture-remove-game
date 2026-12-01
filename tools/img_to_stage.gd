@@ -1,32 +1,51 @@
 extends SceneTree
-## Converts pictures in tools/src_images (sorted by file name) into stage PNGs
-## levels/art/NN.png starting at START_LEVEL. Run build_levels.gd afterwards.
+## Converts pictures in tools/src_images into stage PNGs levels/art/NN.png. The stage number is
+## the leading number of the file name (e.g. 021_l_12345.png -> stage 21). Existing PNGs are kept
+## unless env FORCE=1. Stages >= RAMP_FROM get a size/color budget that grows with the stage number.
+## Run build_levels.gd afterwards.
 ##   godot --headless --path . --script tools/img_to_stage.gd
 ## Rules (see RULES.md): max 64x50 incl. 2-tile flat background border, <= COLORS picture colors.
 
 const SRC_DIR := "res://tools/src_images"
-const START_LEVEL := 11
+const RAMP_FROM := 21
+const TILES_MIN := 1300   # tile budget at stage RAMP_FROM
+const TILES_MAX := 3200   # tile budget at stage RAMP_TO
+const COLORS_MIN := 10
+const COLORS_MAX := 20
 const MAX_W := 64
 const MAX_H := 50
 const PAD := 2
 const FRAME := Color("1e2233")  # same dark frame on every stage
-const COLORS := 15
-const CONTRAST := 1.25
-const SATURATION := 1.3
+const COLORS := 20
+var ramp_to := 300   # last stage number found in src_images (set in _init)
+var contrast := 1.25   # stages 11..20 keep the older look, stage >= RAMP_FROM uses the gentler values
+var saturation := 1.3
+const SOFT_CONTRAST := 1.1
+const SOFT_SATURATION := 1.08
 
 
 func _init() -> void:
 	var files: Array = []
 	for f in DirAccess.get_files_at(SRC_DIR):
 		var ext := f.get_extension().to_lower()
-		if ext == "jpg" or ext == "jpeg" or ext == "png":
+		if (ext == "jpg" or ext == "jpeg" or ext == "png") and f.split("_")[0].is_valid_int():
 			files.append(f)
 	files.sort()
-	for i in files.size():
-		var n := START_LEVEL + i
+	ramp_to = RAMP_FROM + 1
+	for f in files:
+		ramp_to = maxi(ramp_to, int(String(f).split("_")[0]))
+	var force := OS.has_environment("FORCE")
+	var from_n := int(OS.get_environment("STAGE_FROM")) if OS.has_environment("STAGE_FROM") else 1
+	var to_n := int(OS.get_environment("STAGE_TO")) if OS.has_environment("STAGE_TO") else 9999
+	for f in files:
+		var n := int(String(f).split("_")[0])
+		if n < from_n or n > to_n:
+			continue
 		var out := "res://levels/art/%02d.png" % n
-		var info := _convert(SRC_DIR + "/" + files[i], out)
-		print("level %d <- %s : %s" % [n, files[i], info])
+		if FileAccess.file_exists(out) and not force:
+			continue
+		var info := _convert(SRC_DIR + "/" + f, out, n)
+		print("level %d <- %s : %s" % [n, f, info])
 	quit(0)
 
 
@@ -40,26 +59,44 @@ func _load(path: String) -> Image:
 	return img
 
 
-func _convert(src: String, dst: String) -> String:
+func _convert(src: String, dst: String, level_no: int) -> String:
 	var img := _load(src)
 	img.convert(Image.FORMAT_RGB8)
 	var bw := MAX_W - 2 * PAD
 	var bh := MAX_H - 2 * PAD
+	var colors := COLORS
+	contrast = 1.25
+	saturation = 1.3
+	if level_no >= RAMP_FROM:
+		contrast = SOFT_CONTRAST
+		saturation = SOFT_SATURATION
+		# bigger pictures with more colors the further the player gets
+		var t := clampf(float(level_no - RAMP_FROM) / float(ramp_to - RAMP_FROM), 0.0, 1.0)
+		var tiles := lerpf(TILES_MIN, TILES_MAX, t)
+		colors = roundi(lerpf(COLORS_MIN, COLORS_MAX, t))
+		var aspect := float(img.get_width()) / img.get_height()
+		var hh := sqrt(tiles / aspect)
+		bw = mini(bw, roundi(hh * aspect) - 2 * PAD)
+		bh = mini(bh, roundi(hh) - 2 * PAD)
+	if OS.has_environment("COLORS_OFFSET"):
+		colors = maxi(6, colors + int(OS.get_environment("COLORS_OFFSET")))   # e.g. -6 for stages that are too hard
 	var s := minf(float(bw) / img.get_width(), float(bh) / img.get_height())
 	var w := maxi(1, roundi(img.get_width() * s))
 	var h := maxi(1, roundi(img.get_height() * s))
-	img.resize(w, h, Image.INTERPOLATE_LANCZOS)
+	# two-step downscale (big step with Lanczos, final 3:1 averaging) keeps thin details instead of aliasing
+	img.resize(w * 3, h * 3, Image.INTERPOLATE_LANCZOS)
+	img.resize(w, h, Image.INTERPOLATE_BILINEAR)
 	var px: Array = []
 	for y in h:
 		for x in w:
 			var c := img.get_pixel(x, y)
 			# boost contrast and saturation so shapes survive the color reduction
-			c.s = clampf(c.s * SATURATION, 0.0, 1.0)
-			c.r = clampf((c.r - 0.5) * CONTRAST + 0.5, 0.0, 1.0)
-			c.g = clampf((c.g - 0.5) * CONTRAST + 0.5, 0.0, 1.0)
-			c.b = clampf((c.b - 0.5) * CONTRAST + 0.5, 0.0, 1.0)
+			c.s = clampf(c.s * saturation, 0.0, 1.0)
+			c.r = clampf((c.r - 0.5) * contrast + 0.5, 0.0, 1.0)
+			c.g = clampf((c.g - 0.5) * contrast + 0.5, 0.0, 1.0)
+			c.b = clampf((c.b - 0.5) * contrast + 0.5, 0.0, 1.0)
 			px.append(Vector3(c.r, c.g, c.b))
-	var pal := _median_cut(px, COLORS)
+	var pal := _median_cut(px, colors)
 	var bg := FRAME
 	# keep picture colors visibly different from the dark frame
 	for i in pal.size():

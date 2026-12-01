@@ -183,11 +183,11 @@ func _draw_board() -> void:
 			draw_string(font, Vector2(lr.position.x, lr.end.y + 22), "+%d more" % (q.size() - VISIBLE_ROWS), HORIZONTAL_ALIGNMENT_CENTER, lr.size.x, 18, Color("1e2233", 0.7))
 		for r in range(mini(q.size(), VISIBLE_ROWS) - 1, -1, -1):
 			var col: Color = st.palette[q[r]["c"]]
-			if r > 0:
-				col = col.lerp(BG, 0.55)
 			var rect := _block_rect(c, r)
 			draw_rect(rect, col)
-			_draw_number(rect.get_center(), str(q[r]["n"]), 32 if r == 0 else 26, r > 0)
+			# short outline keeps pale colors visible on the light background; the tappable front block is bolder
+			draw_rect(rect, Color("1e2233"), false, 5.0 if r == 0 else 3.0)
+			_draw_number(rect.get_center(), str(q[r]["n"]), 32 if r == 0 else 28)
 
 
 func _draw_number(center: Vector2, text: String, size: int, dim: bool = false) -> void:

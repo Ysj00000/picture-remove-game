@@ -3,3 +3,8 @@
 export_presets.cfg
 *.apk
 *.aab
+tools/cand/
+tools/pixabay_key.txt
+tools/src_images/*.jpg
+tools/src_images/*.png
+*.idsig

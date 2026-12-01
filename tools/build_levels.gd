@@ -153,8 +153,13 @@ func _init() -> void:
 	var count := ARTS.size()
 	while FileAccess.file_exists("res://levels/art/%02d.png" % (count + 1)):
 		count += 1
+	# optional range (parallel runs): env LEVEL_FROM / LEVEL_TO
+	var from_n := int(OS.get_environment("LEVEL_FROM")) if OS.has_environment("LEVEL_FROM") else 1
+	var to_n := int(OS.get_environment("LEVEL_TO")) if OS.has_environment("LEVEL_TO") else count
 	for i in count:
 		var n := i + 1
+		if n < from_n or n > to_n:
+			continue
 		var png := "res://levels/art/%02d.png" % n
 		if not FileAccess.file_exists(png) and i < ARTS.size():
 			_draw_png(ARTS[i], png, n, n >= 3, 2.8 + 0.4 * (n - 1), BGS[i])
@@ -240,8 +245,105 @@ func _draw_png(art: String, path: String, level_no: int, texture: bool, scale: f
 	img.save_png(ProjectSettings.globalize_path(path))
 
 
+const LUM_MIN := 0.34   # picture colors never get as dark as the frame...
+const LUM_MAX := 0.80   # ...or as light as the game background (#f6efd9)
+const MERGE_DIST := 0.08  # colors closer than this get pushed apart (greys, near-blacks, ...)
+
+
+func _lum(c: Color) -> float:
+	return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+
+
+func _cdist(a: Color, b: Color) -> float:
+	var dr := a.r - b.r
+	var dg := a.g - b.g
+	var db := a.b - b.b
+	return sqrt((2.0 * dr * dr + 4.0 * dg * dg + 3.0 * db * db) / 9.0)
+
+
+func _clamp_lum(c: Color) -> Color:
+	var l := _lum(c)
+	if l < LUM_MIN:
+		c = c.lerp(Color.WHITE, (LUM_MIN - l) / (1.0 - l))
+	elif l > LUM_MAX:
+		c = c.lerp(Color.BLACK, (l - LUM_MAX) / l)
+	c.a = 1.0
+	return c
+
+
+func _distinct(c: Color, accepted: Array) -> bool:
+	if _cdist(c, Color(FRAME_HEX)) < MERGE_DIST:
+		return false
+	for a in accepted:
+		if _cdist(c, a) < MERGE_DIST:
+			return false
+	return true
+
+
+## Makes every color on the stage clearly distinguishable without losing colors:
+## brightness is clamped away from the dark frame / light game background, and a color that
+## looks too much like an already accepted one is moved to another hue / lightness / saturation.
+## Only if no free spot is found nearby is it merged into its closest neighbour.
+func _fix_colors(img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var counts := {}   # hex -> [Color, count]
+	for y in h:
+		for x in w:
+			if x < BG_PAD or y < BG_PAD or x >= w - BG_PAD or y >= h - BG_PAD:
+				continue
+			var c := _clamp_lum(img.get_pixel(x, y))
+			var hx := c.to_html(false)
+			if counts.has(hx):
+				counts[hx][1] += 1
+			else:
+				counts[hx] = [c, 1]
+	var entries: Array = counts.values()
+	entries.sort_custom(func(a, b): return a[1] > b[1])   # big areas keep their true color
+	var accepted: Array = []
+	var remap := {}    # hex -> final Color
+	for e in entries:
+		var c: Color = e[0]
+		if _distinct(c, accepted):
+			accepted.append(c)
+			remap[c.to_html(false)] = c
+			continue
+		var best := Color(-1, -1, -1)
+		var best_cost := 1e9
+		for dh in range(-5, 6):
+			for dl in range(-3, 4):
+				for ds in [0.0, 0.15, 0.3]:
+					var cand := Color.from_hsv(fposmod(c.h + dh * 0.04, 1.0), clampf(c.s + ds, 0.0, 1.0), clampf(c.v + dl * 0.04, 0.0, 1.0))
+					var l := _lum(cand)
+					if l < LUM_MIN or l > LUM_MAX or not _distinct(cand, accepted):
+						continue
+					var cost: float = absf(dh) * 0.08 + absf(dl) * 0.04 + ds
+					if cost < best_cost:
+						best_cost = cost
+						best = cand
+		if best.r >= 0.0:
+			accepted.append(best)
+			remap[c.to_html(false)] = best
+		else:
+			var near: Color = accepted[0]
+			var nd := 1e9
+			for a in accepted:
+				var d := _cdist(c, a)
+				if d < nd:
+					nd = d
+					near = a
+			remap[c.to_html(false)] = near
+	for y in h:
+		for x in w:
+			if x < BG_PAD or y < BG_PAD or x >= w - BG_PAD or y >= h - BG_PAD:
+				continue
+			var f: Color = remap[_clamp_lum(img.get_pixel(x, y)).to_html(false)]
+			img.set_pixel(x, y, Color(f.r, f.g, f.b, 1.0))
+
+
 func _png_to_level(path: String, n: int) -> Dictionary:
 	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	_fix_colors(img)
 	var w := img.get_width()
 	var h := img.get_height()
 	var hexes: Array = []
@@ -262,6 +364,8 @@ func _png_to_level(path: String, n: int) -> Dictionary:
 	# Difficulty = how often a sensible player (smart playouts) clears the layout.
 	# More shuffling of the solution order (win) makes it harder.
 	var target := clampf(0.95 - 0.07 * n, 0.3, 0.95)
+	if n > 20:
+		target = clampf(0.65 - 0.0015 * (n - 20), 0.3, 0.65)
 	var best: Array = []
 	var best_score := INF
 	var best_rate := -1.0
